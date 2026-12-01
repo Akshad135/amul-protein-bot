@@ -211,11 +211,14 @@ export async function testAlert(env, chatId) {
       WHERE t.chat_id = ? AND u.substore IS NOT NULL`
   ).bind(chatId).all()
   if (!results.length) return { sent: false, reason: 'chat tracks nothing (or has no pincode)' }
-  const bySku = new Map((await getProducts(env, results[0].substore)).map((p) => [p.sku, p]))
-  // Prefer an in-stock product so the sample shows real price and units.
-  const pick = results.find((w) => bySku.get(w.sku)?.inStock) ?? results.find((w) => bySku.has(w.sku))
-  if (!pick) return { sent: false, reason: 'tracked products not in the Amul list' }
-  const p = bySku.get(pick.sku)
+  const products = await getProducts(env, results[0].substore)
+  const bySku = new Map(products.map((p) => [p.sku, p]))
+  // A real alert is always for an in-stock product: use a tracked one if any
+  // is in stock, else any in-stock product in their region.
+  const tracked = results.find((w) => bySku.get(w.sku)?.inStock)
+  const pick = tracked ?? results[0]
+  const p = tracked ? bySku.get(tracked.sku) : products.find((x) => x.inStock)
+  if (!p) return { sent: false, reason: 'nothing is in stock in this region' }
   await send(env, chatId, alertView(p, pick, 'restock', env))
   return { sent: true, sku: p.sku, name: p.name, mode: pick.mode }
 }

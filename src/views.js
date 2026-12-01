@@ -398,7 +398,7 @@ export function alertView(p, w, kind, env) {
     '',
     `<b>${esc(splitName(p.name).title)}</b>`,
     `<i>${esc(splitName(p.name).pack)}</i>`,
-    `💰 ${priceText(p)} · ${p.units} left`,
+    p.units > 0 ? `💰 ${priceText(p)} · 📦 ${p.units} in stock` : `💰 ${priceText(p)}`,
     `📍 ${place(w)}`,
     ''
   ]
