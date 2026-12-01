@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { makeD1, fakeTelegram, msg, tap, render } from './harness.mjs'
 import { handleUpdate } from '../src/bot.js'
-import { sweep } from '../src/stock.js'
+import { sweep, testAlert } from '../src/stock.js'
 import { splitName } from '../src/views.js'
 
 const env = {
@@ -139,6 +139,14 @@ test('full user flow against live Amul', async () => {
   const alert = sentMessages()[0]
   assert.match(alert.payload.text, /Back in stock/)
   if (PRINT) console.log('ALERT:\n' + render(alert) + '\n')
+
+  // /testalert sends the same message and changes no state
+  const before = q('SELECT last_alert_at, acked FROM tracks WHERE sku = ?', sku)
+  tgApi.clear()
+  assert.equal((await testAlert(env, 4242)).sent, true)
+  assert.equal(sentMessages()[0].payload.text, alert.payload.text)
+  assert.deepEqual(q('SELECT last_alert_at, acked FROM tracks WHERE sku = ?', sku), before)
+  assert.equal((await testAlert(env, 999)).sent, false)
 
   // No duplicate; reminder after 15 min; "Got it" stops reminders
   tgApi.clear()

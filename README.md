@@ -4,6 +4,8 @@ Telegram bot that watches [shop.amul.com](https://shop.amul.com/en/browse/protei
 and messages you when a protein product you track comes back in stock at your pincode.
 Runs on Cloudflare Workers + D1 (free tier). No server.
 
+**Use it:** [@AmulProteinWatchBot](https://t.me/AmulProteinWatchBot) — open it in Telegram and tap Start.
+
 ## Features
 
 - **🥛 Products** — one clean message with every protein product for your pincode, split into
@@ -59,6 +61,7 @@ blocked user is shown their ID) and `pnpm run deploy`.
 pnpm test                                          # full flow vs live Amul, fake Telegram
 pnpm tail                                      # live logs
 curl "https://<worker>/sweep?key=<WEBHOOK_SECRET>" # force a stock check
+curl "https://<worker>/testalert?key=<WEBHOOK_SECRET>&chat=<chat_id>" # sample restock alert
 ```
 
 In the bot: `/status` shows when stock was last checked.

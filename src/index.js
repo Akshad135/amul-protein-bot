@@ -3,10 +3,11 @@
  *   POST /telegram         Telegram webhook (checked with WEBHOOK_SECRET)
  *   GET  /setup?key=…      register webhook + command menu (run once after deploy)
  *   GET  /sweep?key=…      run a stock check now
+ *   GET  /testalert?key=…&chat=ID  send one sample restock alert to that chat
  *   cron (every minute)    stock check + alerts
  */
 import { handleUpdate } from './bot.js'
-import { sweep } from './stock.js'
+import { sweep, testAlert } from './stock.js'
 import { tg } from './tg.js'
 
 const COMMANDS = [
@@ -76,6 +77,13 @@ export default {
     if (url.pathname === '/sweep') {
       if (!keyOk(url, env)) return new Response('forbidden', { status: 403 })
       return Response.json(await sweep(env))
+    }
+
+    if (url.pathname === '/testalert') {
+      if (!keyOk(url, env)) return new Response('forbidden', { status: 403 })
+      const chat = Number(url.searchParams.get('chat'))
+      if (!Number.isSafeInteger(chat) || chat === 0) return new Response('chat=<id> required', { status: 400 })
+      return Response.json(await testAlert(env, chat))
     }
 
     if (url.pathname === '/') return new Response('Amul protein bot is running.')

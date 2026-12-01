@@ -199,3 +199,23 @@ export async function sweep(env) {
   await db.setMeta(env, 'last_sweep', JSON.stringify(summary))
   return summary
 }
+
+/**
+ * Send one sample "back in stock" alert to a single chat, built exactly like a
+ * real one from one of their tracked products. Changes no state.
+ */
+export async function testAlert(env, chatId) {
+  const { results } = await env.DB.prepare(
+    `SELECT t.chat_id, t.sku, t.acked, t.last_alert_at, u.mode, u.pincode, u.substore
+       FROM tracks t JOIN users u ON u.chat_id = t.chat_id
+      WHERE t.chat_id = ? AND u.substore IS NOT NULL`
+  ).bind(chatId).all()
+  if (!results.length) return { sent: false, reason: 'chat tracks nothing (or has no pincode)' }
+  const bySku = new Map((await getProducts(env, results[0].substore)).map((p) => [p.sku, p]))
+  // Prefer an in-stock product so the sample shows real price and units.
+  const pick = results.find((w) => bySku.get(w.sku)?.inStock) ?? results.find((w) => bySku.has(w.sku))
+  if (!pick) return { sent: false, reason: 'tracked products not in the Amul list' }
+  const p = bySku.get(pick.sku)
+  await send(env, chatId, alertView(p, pick, 'restock', env))
+  return { sent: true, sku: p.sku, name: p.name, mode: pick.mode }
+}
