@@ -79,13 +79,13 @@ test('full user flow against live Amul', async () => {
   const list = last().payload
   assert.match(list.text, /✅ \d+ in stock · ❌ \d+ sold out/)
   assert.equal((list.text.match(/start=p_/g) ?? []).length, 10, '10 per page')
-  assert.match(list.text, /<b>1\.<\/b> <a href=.*\n {6}.+ \| ₹[\d,]+ \| (✅|❌)/)
+  assert.match(list.text, /<b>1\.<\/b> <a href=.*\n(✅ In stock|❌ Sold out|🔥 \d+ left) · .+ · ₹[\d,]+\n/)
   assert.ok(buttons(last()).some((k) => k.callback_data === 'L:a:1'), 'next page')
   assert.ok(buttons(last()).length <= 8, 'no button wall')
   await step(tap('L:a:1'))
   assert.match(last().payload.text, /<b>11\.<\/b>/)
   await step(tap('L:i:0'))
-  assert.doesNotMatch(last().payload.text, /\| ❌ Sold out/)
+  assert.doesNotMatch(last().payload.text, /❌ Sold out ·/)
   const sku = last().payload.text.match(/start=p_([A-Za-z0-9_-]+)/)[1] // an in-stock product
   await step(tap('L:a:0:r'))
   assert.equal(toast(), '🔄 Updated')

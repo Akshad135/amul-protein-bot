@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="0 0 640 640">
+  <defs>
+    <radialGradient id="bg" cx="0.35" cy="0.3" r="0.85">
+      <stop offset="0" stop-color="#ef3b4e"/>
+      <stop offset="1" stop-color="#b8101f"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="640" fill="url(#bg)"/>
+
+  <!-- shadow -->
+  <ellipse cx="315" cy="532" rx="150" ry="18" fill="#000" opacity="0.18"/>
+
+  <!-- protein tub -->
+  <g>
+    <!-- lid -->
+    <rect x="168" y="168" width="294" height="84" rx="24" fill="#ffffff"/>
+    <g stroke="#e3e6ec" stroke-width="10" stroke-linecap="round">
+      <line x1="208" y1="190" x2="208" y2="230"/>
+      <line x1="248" y1="190" x2="248" y2="230"/>
+      <line x1="288" y1="190" x2="288" y2="230"/>
+      <line x1="328" y1="190" x2="328" y2="230"/>
+      <line x1="368" y1="190" x2="368" y2="230"/>
+      <line x1="408" y1="190" x2="408" y2="230"/>
+    </g>
+    <rect x="186" y="246" width="258" height="14" fill="#8f0c18" opacity="0.35"/>
+    <!-- body -->
+    <path d="M190 252 h250 v236 a36 36 0 0 1 -36 36 h-178 a36 36 0 0 1 -36 -36z" fill="#ffffff"/>
+    <!-- label -->
+    <rect x="190" y="320" width="250" height="132" fill="#c8142a"/>
+    <text x="315" y="400" text-anchor="middle" font-family="Noto Sans" font-weight="900"
+          font-size="78" letter-spacing="2" fill="#ffffff">WHEY</text>
+    <text x="315" y="438" text-anchor="middle" font-family="Noto Sans" font-weight="700"
+          font-size="26" letter-spacing="9" fill="#ffd9de">PROTEIN</text>
+  </g>
+
+  <!-- alert badge -->
+  <g transform="translate(468 176)">
+    <circle r="78" fill="#ffc93c" stroke="#ffffff" stroke-width="12"/>
+    <g fill="#3a1a00">
+      <rect x="-7" y="-48" width="14" height="16" rx="7"/>
+      <path d="M0 -38 c-25 0 -40 18 -40 42 v18 l-12 16 h104 l-12 -16 v-18 c0 -24 -15 -42 -40 -42z"/>
+      <circle cy="47" r="11"/>
+    </g>
+  </g>
+</svg>

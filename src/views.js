@@ -115,7 +115,7 @@ const priceText = (p) =>
     : rupees(p.price)
 
 const stockBadge = (p) =>
-  !p.inStock ? '❌ Sold out' : p.units <= LOW_STOCK ? `✅ Only ${p.units} left` : '✅ In stock'
+  !p.inStock ? '❌ Sold out' : p.units <= LOW_STOCK ? `🔥 ${p.units} left` : '✅ In stock'
 
 const place = (user) => `${esc(user.pincode)}, ${esc(region(user.substore))}`
 
@@ -135,12 +135,20 @@ export function nameLink(env, p, text = shortName(p.name)) {
 const marksFor = (sku, marks) => `${marks.favs.has(sku) ? ' ⭐' : ''}${marks.tracks.has(sku) ? ' 🔔' : ''}`
 const NO_MARKS = { favs: new Set(), tracks: new Set() }
 
-/** Two-line list entry:  "3. Whey Protein ⭐"  /  "30 × 32 g sachets | ₹2,400 | ✅ In stock" */
+/**
+ * Two-line list entry:
+ *   3. Whey Protein ⭐
+ *   ✅ In stock · 30 × 32 g · ₹2,400
+ * No leading spaces: Telegram has no hanging indent, so wrapped text always
+ * restarts at the left edge. Lines stay short and start with the status icon,
+ * which gives a clean left column on any screen width.
+ */
 function itemLines(env, p, n, marks = NO_MARKS) {
   const { title, pack } = splitName(p.name)
+  const amount = pack.replace(/ (sachets?|pieces?|pcs|bottles?|packs?)$/i, '')
   return [
     `<b>${n}.</b> ${nameLink(env, p, title)}${marksFor(p.sku, marks)}`,
-    `      ${[esc(pack), rupees(p.price), stockBadge(p)].filter(Boolean).join(' | ')}`
+    [stockBadge(p), esc(amount), rupees(p.price)].filter(Boolean).join(' · ')
   ]
 }
 
@@ -227,8 +235,9 @@ export function productsView(env, user, products, marks, { filter = 'a', page = 
   ]
   if (!slice.length) lines.push('<i>Nothing in stock right now — 🔔 track something and I\'ll tell you when it\'s back.</i>', '')
   slice.forEach((p, i) => lines.push(...itemLines(env, p, page * PAGE_SIZE + i + 1, marks), ''))
-  const legend = slice.some((p) => marks.favs.has(p.sku) || marks.tracks.has(p.sku)) ? ' · ⭐ favourite · 🔔 tracking' : ''
-  lines.push(`<i>Tap a name to open it${legend}</i>`, `<i>Updated ${clock(at)}</i>`)
+  lines.push('<i>Tap a name to open it</i>')
+  if (slice.some((p) => marks.favs.has(p.sku) || marks.tracks.has(p.sku))) lines.push('<i>⭐ favourite · 🔔 tracking</i>')
+  lines.push(`<i>Updated ${clock(at)}</i>`)
 
   const rows = []
   if (pages > 1) {
@@ -292,7 +301,7 @@ function numbered(env, items, bySku, marks) {
   items.forEach((it, i) => {
     const p = bySku.get(it.sku)
     if (p) lines.push(...itemLines(env, p, i + 1, marks), '')
-    else lines.push(`<b>${i + 1}.</b> ${esc(splitName(it.name ?? it.sku).title)}`, '      <i>❔ not sold in this region</i>', '')
+    else lines.push(`<b>${i + 1}.</b> ${esc(splitName(it.name ?? it.sku).title)}`, '❔ <i>Not sold in this region</i>', '')
   })
   return lines
 }
