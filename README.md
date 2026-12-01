@@ -74,3 +74,4 @@ In the bot: `/status` shows when stock was last checked.
 | `src/amul.js` | shop.amul.com client |
 | `src/db.js` | D1 queries |
 | `migrations/` | D1 schema |
+| `scripts/avatar.mjs` | Builds `assets/avatar.png` (Amul wordmark + bell) — upload via @BotFather `/setuserpic` |

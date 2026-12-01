@@ -32,11 +32,11 @@ async function setup(env, origin) {
     }),
     commands: await call('setMyCommands', { commands: COMMANDS }),
     short_description: await call('setMyShortDescription', {
-      short_description: 'Alerts when Amul protein products are back in stock at your pincode.'
+      short_description: 'Alerts when Amul protein products are back in stock at your pincode. Unofficial — not affiliated with Amul.'
     }),
     description: await call('setMyDescription', {
       description:
-        'I watch shop.amul.com every minute and message you the moment a protein product you track is back in stock at your pincode.\n\nTap Start to begin.'
+        'I watch shop.amul.com every minute and message you the moment a protein product you track is back in stock at your pincode.\n\nUnofficial fan-made bot — not affiliated with Amul / GCMMF.\n\nTap Start to begin.'
     })
   }
 }
