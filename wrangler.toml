@@ -1,0 +1,24 @@
+name = "amul-protein-bot"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# Check stock every minute (the most often Cloudflare cron can fire).
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+# Amul category to list and watch.
+CATEGORY = "protein"
+# "Keep reminding" mode: minutes between reminders while an item stays in stock.
+REMIND_MINUTES = "15"
+# Comma-separated Telegram user IDs allowed to use the bot. Empty = anyone.
+ALLOWED_USERS = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "amul-protein-bot"
+database_id = "57c29abb-16e9-4ba0-8a22-eb837fc20e7d"
+migrations_dir = "migrations"
+
+[observability]
+enabled = true
