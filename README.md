@@ -37,13 +37,13 @@ See `src/amul.js`. Amul can change this at any time; if checks start failing, lo
 ## Deploy
 
 ```bash
-npm install
-npx wrangler login
-npx wrangler d1 create amul-protein-bot          # paste database_id into wrangler.toml
-npm run db:migrate                               # also after pulling new migrations
-npx wrangler secret put BOT_TOKEN                # from @BotFather
-openssl rand -hex 32 | npx wrangler secret put WEBHOOK_SECRET
-npm run deploy
+pnpm install
+pnpm wrangler login
+pnpm wrangler d1 create amul-protein-bot          # paste database_id into wrangler.toml
+pnpm db:migrate                               # also after pulling new migrations
+pnpm wrangler secret put BOT_TOKEN                # from @BotFather
+openssl rand -hex 32 | pnpm wrangler secret put WEBHOOK_SECRET
+pnpm run deploy
 # then open once (registers webhook + command menu):
 #   https://amul-protein-bot.<your-subdomain>.workers.dev/setup?key=<WEBHOOK_SECRET>
 ```
@@ -51,13 +51,13 @@ npm run deploy
 `BOT_USERNAME` in `wrangler.toml` must match your bot's @username (used for product links).
 
 Make it private: set `ALLOWED_USERS = "id1,id2"` in `wrangler.toml` (Telegram user IDs; a
-blocked user is shown their ID) and `npm run deploy`.
+blocked user is shown their ID) and `pnpm run deploy`.
 
 ## Operate
 
 ```bash
-npm test                                          # full flow vs live Amul, fake Telegram
-npm run tail                                      # live logs
+pnpm test                                          # full flow vs live Amul, fake Telegram
+pnpm tail                                      # live logs
 curl "https://<worker>/sweep?key=<WEBHOOK_SECRET>" # force a stock check
 ```
 
