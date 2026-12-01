@@ -1,21 +1,27 @@
 # Amul Protein Watch — Telegram bot
 
 Telegram bot that watches [shop.amul.com](https://shop.amul.com/en/browse/protein)
-and messages you when a protein product you ⭐ comes back in stock at your pincode.
+and messages you when a protein product you track comes back in stock at your pincode.
 Runs on Cloudflare Workers + D1 (free tier). No server.
 
 ## Features
 
-- **🥛 Products** — paged list of all protein products for your pincode: stock, units left, price; filter "in stock only"; tap for a product card with image, benefits, buy link.
-- **⭐ Favourites** — tap ⭐ on any product; the favourites view shows live stock.
-- **📍 Pincodes** — save up to 5 pincodes, tap to switch the active one, 🗑 to remove.
+- **🥛 Products** — one clean message with every protein product for your pincode, split into
+  *In stock* / *Sold out*, price and 🔥 low-stock hints. Product names are tap-to-open links
+  (`t.me/<bot>?start=p_<sku>`), so there is no wall of buttons. "In stock only" filter.
+- **Product card** — image, stock, price, max per order, benefits; buttons ⭐ Favourite,
+  🔔 Track, 🛒 Buy on Amul.
+- **⭐ Favourites** — your shortlist (no alerts by itself). Numbered list; tap a number to turn
+  tracking on/off without digging through the full list.
+- **🔔 Tracking** — products that send alerts. Tap ✖️ number to stop tracking.
+- **📍 Pincodes** — save up to 5, tap to switch the active one, 🗑 to remove.
   The bot *asks* for the pincode — no `/cmd <arg>` typing.
-- **🔔 Alerts** — per user:
+- **⚙️ Settings** — alert mode per user:
   - 🔁 *Every restock* — one alert each time it comes back.
-  - 1️⃣ *Just once* — one alert, then it leaves favourites.
+  - 1️⃣ *Just once* — one alert, then tracking turns off (favourite stays).
   - ⏰ *Keep reminding* — reminds every `REMIND_MINUTES` while in stock until “Got it”.
   - ⏸ Pause / ▶️ resume.
-- Persistent bottom keyboard (🥛 ⭐ 📍 🔔), inline buttons everywhere, messages edit in place.
+- Persistent bottom keyboard (🥛 ⭐ 🔔 📍 ⚙️), messages edit in place.
 - Checks every minute. One Amul request per **region**, not per user.
 
 ## How Amul stock works (no official API)
@@ -34,13 +40,15 @@ See `src/amul.js`. Amul can change this at any time; if checks start failing, lo
 npm install
 npx wrangler login
 npx wrangler d1 create amul-protein-bot          # paste database_id into wrangler.toml
-npm run db:migrate
+npm run db:migrate                               # also after pulling new migrations
 npx wrangler secret put BOT_TOKEN                # from @BotFather
 openssl rand -hex 32 | npx wrangler secret put WEBHOOK_SECRET
 npm run deploy
 # then open once (registers webhook + command menu):
 #   https://amul-protein-bot.<your-subdomain>.workers.dev/setup?key=<WEBHOOK_SECRET>
 ```
+
+`BOT_USERNAME` in `wrangler.toml` must match your bot's @username (used for product links).
 
 Make it private: set `ALLOWED_USERS = "id1,id2"` in `wrangler.toml` (Telegram user IDs; a
 blocked user is shown their ID) and `npm run deploy`.

@@ -72,7 +72,7 @@ export async function cacheSubstore(env, pincode, substore) {
   ).bind(pincode, substore ?? null, now()).run()
 }
 
-// ---------- favourites ----------
+// ---------- favourites (bookmarks, no alerts) ----------
 
 export async function listFavs(env, chatId) {
   const { results } = await env.DB.prepare(
@@ -81,47 +81,63 @@ export async function listFavs(env, chatId) {
   return results
 }
 
-export async function countFavs(env, chatId) {
-  return env.DB.prepare('SELECT COUNT(*) AS n FROM favs WHERE chat_id = ?').bind(chatId).first('n')
-}
-
-/** `acked` = 1 when the item is already in stock, so "keep reminding" does not fire for it. */
-export async function addFav(env, chatId, sku, name, inStock) {
+export async function addFav(env, chatId, sku, name) {
   await env.DB.prepare(
-    `INSERT INTO favs (chat_id, sku, name, acked, created_at) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO favs (chat_id, sku, name, created_at) VALUES (?, ?, ?, ?)
      ON CONFLICT (chat_id, sku) DO NOTHING`
-  ).bind(chatId, sku, name, inStock ? 1 : 0, now()).run()
+  ).bind(chatId, sku, name, now()).run()
 }
 
 export async function removeFav(env, chatId, sku) {
   await env.DB.prepare('DELETE FROM favs WHERE chat_id = ? AND sku = ?').bind(chatId, sku).run()
 }
 
-export async function ackFav(env, chatId, sku) {
-  await env.DB.prepare('UPDATE favs SET acked = 1 WHERE chat_id = ? AND sku = ?').bind(chatId, sku).run()
+// ---------- tracking (sends alerts) ----------
+
+export async function listTracks(env, chatId) {
+  const { results } = await env.DB.prepare(
+    'SELECT sku, name FROM tracks WHERE chat_id = ? ORDER BY created_at'
+  ).bind(chatId).all()
+  return results
+}
+
+/** `acked` = 1 when the item is already in stock, so "keep reminding" does not fire for it. */
+export async function addTrack(env, chatId, sku, name, inStock) {
+  await env.DB.prepare(
+    `INSERT INTO tracks (chat_id, sku, name, acked, created_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (chat_id, sku) DO NOTHING`
+  ).bind(chatId, sku, name, inStock ? 1 : 0, now()).run()
+}
+
+export async function removeTrack(env, chatId, sku) {
+  await env.DB.prepare('DELETE FROM tracks WHERE chat_id = ? AND sku = ?').bind(chatId, sku).run()
+}
+
+export async function ackTrack(env, chatId, sku) {
+  await env.DB.prepare('UPDATE tracks SET acked = 1 WHERE chat_id = ? AND sku = ?').bind(chatId, sku).run()
 }
 
 export async function markAlerted(env, chatId, sku) {
-  await env.DB.prepare('UPDATE favs SET last_alert_at = ?, acked = 0 WHERE chat_id = ? AND sku = ?')
+  await env.DB.prepare('UPDATE tracks SET last_alert_at = ?, acked = 0 WHERE chat_id = ? AND sku = ?')
     .bind(now(), chatId, sku).run()
 }
 
-/** Everyone watching something in this region, with their alert settings. */
+/** Everyone tracking something in this region, with their alert settings. */
 export async function watchers(env, substore) {
   const { results } = await env.DB.prepare(
-    `SELECT f.chat_id, f.sku, f.acked, f.last_alert_at, u.mode, u.pincode, u.substore
-       FROM favs f JOIN users u ON u.chat_id = f.chat_id
+    `SELECT t.chat_id, t.sku, t.acked, t.last_alert_at, u.mode, u.pincode, u.substore
+       FROM tracks t JOIN users u ON u.chat_id = t.chat_id
       WHERE u.substore = ? AND u.paused = 0 AND u.blocked = 0`
   ).bind(substore).all()
   return results
 }
 
-/** Regions that have at least one active user with favourites. */
+/** Regions that have at least one active user tracking something. */
 export async function watchedSubstores(env) {
   const { results } = await env.DB.prepare(
     `SELECT DISTINCT u.substore FROM users u
       WHERE u.substore IS NOT NULL AND u.paused = 0 AND u.blocked = 0
-        AND EXISTS (SELECT 1 FROM favs f WHERE f.chat_id = u.chat_id)`
+        AND EXISTS (SELECT 1 FROM tracks t WHERE t.chat_id = u.chat_id)`
   ).all()
   return results.map((r) => r.substore)
 }

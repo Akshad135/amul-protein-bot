@@ -10,11 +10,12 @@ import { sweep } from './stock.js'
 import { tg } from './tg.js'
 
 const COMMANDS = [
-  { command: 'products', description: '🥛 Browse protein products' },
-  { command: 'favourites', description: '⭐ Your favourites and their stock' },
+  { command: 'products', description: '🥛 All protein products' },
+  { command: 'favourites', description: '⭐ Your shortlist' },
+  { command: 'tracking', description: '🔔 Products you get alerts for' },
   { command: 'setpincode', description: '📮 Add a pincode' },
   { command: 'pincodes', description: '📍 Switch or remove pincodes' },
-  { command: 'alerts', description: '🔔 Alert mode and pause' },
+  { command: 'settings', description: '⚙️ Alert mode and pause' },
   { command: 'status', description: '🩺 When stock was last checked' },
   { command: 'help', description: 'ℹ️ How it works' }
 ]
@@ -35,7 +36,7 @@ async function setup(env, origin) {
     }),
     description: await call('setMyDescription', {
       description:
-        'I watch shop.amul.com every minute and message you the moment a protein product you ⭐ is back in stock at your pincode.\n\nTap Start to begin.'
+        'I watch shop.amul.com every minute and message you the moment a protein product you track is back in stock at your pincode.\n\nTap Start to begin.'
     })
   }
 }

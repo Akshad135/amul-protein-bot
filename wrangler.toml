@@ -7,6 +7,8 @@ compatibility_date = "2026-11-01"
 crons = ["* * * * *"]
 
 [vars]
+# Bot @username without "@" — used for tap-to-open product links in messages.
+BOT_USERNAME = "AmulProteinWatchBot"
 # Amul category to list and watch.
 CATEGORY = "protein"
 # "Keep reminding" mode: minutes between reminders while an item stays in stock.

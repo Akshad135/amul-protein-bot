@@ -2,39 +2,54 @@
  * Message renderers. Each returns a Telegram view:
  *   { text, reply_markup?, link_preview_options? }
  *
+ * Product names in lists are t.me deep links (?start=p_<sku>): tapping one
+ * opens that product's card, so lists need no wall of buttons.
+ *
  * Callback data map (max 64 bytes):
- *   H                 home            L:<page>:<a|i>[:r]  product list (r = refresh)
- *   P:<sku>:<back>    product card    F+/F-:<sku>:<back>  add/remove favourite
- *   FL[:r]            favourites      PL / PA / PS:<pin> / PD:<pin>  list/add/select/delete pincodes
- *   AL / AM:<mode> / AP  alert settings   ACK:<sku>  stop reminders
- *   back token: "f" = favourites, "l<page><a|i>" = list page, "x" = alert message
+ *   H                    home
+ *   L:<a|i>[:r]          product list (a = all, i = in stock only, r = refresh)
+ *   P:<sku>:<back>       product card
+ *   F+ / F-:<sku>:<back> favourite / unfavourite (from a card)
+ *   T+ / T-:<sku>:<back> track / untrack (from a card or alert)
+ *   FL[:r] / FT:<sku>    favourites list / toggle tracking from it
+ *   TL[:r] / TR:<sku>    tracking list / stop tracking from it
+ *   ACK:<sku>            "got it", stop reminders
+ *   PL / PA / PS:<pin> / PD:<pin>  pincodes list / add / select / delete
+ *   AL / AM:<mode> / AP  settings / alert mode / pause
+ *   back token: l = product list, f = favourites, t = tracking, x = alert message
  */
 import { productUrl } from './amul.js'
 
 export const MENU = {
   products: '🥛 Products',
   favs: '⭐ Favourites',
+  tracking: '🔔 Tracking',
   pincodes: '📍 Pincodes',
-  alerts: '🔔 Alerts'
+  settings: '⚙️ Settings'
 }
+/** Labels from older keyboards still on people's phones. */
+export const LEGACY_MENU = { '🔔 Alerts': 'settings' }
 
 export const MODES = {
   restock: { icon: '🔁', label: 'Every restock', help: 'One alert each time it comes back in stock.' },
-  once: { icon: '1️⃣', label: 'Just once', help: 'One alert, then it leaves your favourites.' },
+  once: { icon: '1️⃣', label: 'Just once', help: 'One alert, then tracking turns off for that product.' },
   repeat: { icon: '⏰', label: 'Keep reminding', help: 'Alert, then remind every {m} min while it stays in stock — until you tap “Got it”.' }
 }
 
-const PAGE_SIZE = 6
 const NO_PREVIEW = { is_disabled: true }
+const GRID_COLS = 5
+// Stay well under Telegram's 4096-character message limit.
+const MAX_LIST_CHARS = 3500
 
 const btn = (text, callback_data) => ({ text, callback_data })
 const urlBtn = (text, url) => ({ text, url })
 const inline = (rows) => ({ inline_keyboard: rows })
+const chunk = (arr, n) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n))
 
 export const mainKeyboard = {
   keyboard: [
-    [{ text: MENU.products }, { text: MENU.favs }],
-    [{ text: MENU.pincodes }, { text: MENU.alerts }]
+    [{ text: MENU.products }, { text: MENU.favs }, { text: MENU.tracking }],
+    [{ text: MENU.pincodes }, { text: MENU.settings }]
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -44,7 +59,7 @@ export const mainKeyboard = {
 // ---------- formatting helpers ----------
 
 export const esc = (s) =>
-  String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 /** "pune-br" -> "Pune", "gujarat" -> "Gujarat" */
 export const region = (substore) =>
@@ -70,8 +85,9 @@ const priceText = (p) =>
     : rupees(p.price)
 
 const stockLine = (p) => (p.inStock ? `${p.units} left` : 'sold out')
+const lowStock = (p) => (p.inStock && p.units <= 50 ? ` · 🔥 ${p.units} left` : '')
 
-const place = (user) => `${esc(user.pincode)} · ${esc(region(user.substore))}`
+const place = (user) => `${esc(user.pincode)}, ${esc(region(user.substore))}`
 
 const clock = (ms) =>
   new Intl.DateTimeFormat('en-IN', {
@@ -80,33 +96,34 @@ const clock = (ms) =>
 
 const modeHelp = (mode, env) => MODES[mode].help.replace('{m}', Number(env?.REMIND_MINUTES) || 15)
 
-const sortProducts = (products, favs) =>
-  [...products].sort(
-    (a, b) =>
-      b.inStock - a.inStock ||
-      favs.has(b.sku) - favs.has(a.sku) ||
-      a.name.localeCompare(b.name)
-  )
+/** Product name as a tap-to-open link (plain bold text if the bot username is unknown). */
+export function nameLink(env, p, text = shortName(p.name)) {
+  if (!env?.BOT_USERNAME) return `<b>${esc(text)}</b>`
+  return `<a href="https://t.me/${esc(env.BOT_USERNAME)}?start=p_${esc(p.sku)}">${esc(text)}</a>`
+}
+
+const marksFor = (sku, marks) => `${marks.favs.has(sku) ? ' ⭐' : ''}${marks.tracks.has(sku) ? ' 🔔' : ''}`
 
 // ---------- views ----------
 
-export function homeView(user, favCount) {
+export function homeView(user, counts) {
   const mode = MODES[user.mode] ?? MODES.restock
   const lines = [
     '🥛 <b>Amul Protein Watch</b>',
     '',
-    `Hey ${esc(user.first_name || 'there')}! I watch Amul's protein range and ping you the moment something you ⭐ is back in stock.`,
+    `Hey ${esc(user.first_name || 'there')}! I watch Amul's protein range and message you the moment something you track is back in stock.`,
     '',
     `📍 Pincode: ${user.pincode ? `<b>${place(user)}</b>` : '<i>not set</i>'}`,
-    `⭐ Favourites: <b>${favCount}</b>`,
-    `🔔 Alerts: <b>${mode.icon} ${mode.label}</b>${user.paused ? ' · ⏸ paused' : ''}`
+    `⭐ Favourites: <b>${counts.favs}</b>`,
+    `🔔 Tracking: <b>${counts.tracks}</b>`,
+    `⚙️ Alerts: <b>${mode.icon} ${mode.label}</b>${user.paused ? ' · ⏸ paused' : ''}`
   ]
   return {
     text: lines.join('\n'),
     link_preview_options: NO_PREVIEW,
     reply_markup: inline([
-      [btn('🥛 Browse products', 'L:0:a'), btn('⭐ Favourites', 'FL')],
-      [btn('📍 Pincodes', 'PL'), btn('🔔 Alerts', 'AL')]
+      [btn('🥛 Products', 'L:a'), btn('⭐ Favourites', 'FL'), btn('🔔 Tracking', 'TL')],
+      [btn('📍 Pincodes', 'PL'), btn('⚙️ Settings', 'AL')]
     ])
   }
 }
@@ -114,7 +131,10 @@ export function homeView(user, favCount) {
 export const welcomeView = (user) => ({
   text:
     `👋 <b>Welcome${user.first_name ? `, ${esc(user.first_name)}` : ''}!</b>\n\n` +
-    'Use the buttons at the bottom of the chat to get around — no commands to type.',
+    '🥛 <b>Products</b> — everything for your pincode; tap a name to open it\n' +
+    '⭐ <b>Favourites</b> — your shortlist, one tap to track\n' +
+    '🔔 <b>Tracking</b> — I alert you when these are back in stock\n\n' +
+    'Use the buttons at the bottom — no commands to type.',
   reply_markup: mainKeyboard
 })
 
@@ -135,10 +155,10 @@ export const notServedView = (pincode) => ({
 
 export const pincodeSavedView = (pincode, substore) => ({
   text:
-    `✅ <b>${esc(pincode)}</b> · ${esc(region(substore))} saved and set as active.\n\n` +
+    `✅ <b>${esc(pincode)}</b>, ${esc(region(substore))} saved and set as active.\n\n` +
     'Stock and alerts now follow this pincode.',
   reply_markup: inline([
-    [btn('🥛 Browse products', 'L:0:a'), btn('⭐ Favourites', 'FL')],
+    [btn('🥛 Products', 'L:a'), btn('⭐ Favourites', 'FL')],
     [btn('📍 Manage pincodes', 'PL')]
   ])
 })
@@ -148,48 +168,48 @@ export const needPincodeView = () => ({
   reply_markup: inline([[btn('➕ Add pincode', 'PA')]])
 })
 
-export function productsView(user, products, favs, { page = 0, filter = 'a', at = Date.now() } = {}) {
-  const inCount = products.filter((p) => p.inStock).length
-  let list = sortProducts(products, favs)
-  if (filter === 'i') list = list.filter((p) => p.inStock)
-  const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE))
-  page = Math.min(Math.max(0, page), pages - 1)
-  const slice = list.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
-  const back = `l${page}${filter}`
+/** One message, all products, names are tap-to-open links. */
+export function productsView(env, user, products, marks, { filter = 'a', at = Date.now() } = {}) {
+  const byName = [...products].sort((a, b) => shortName(a.name).localeCompare(shortName(b.name)))
+  const inStock = byName.filter((p) => p.inStock)
+  const soldOut = byName.filter((p) => !p.inStock)
 
-  const lines = [
-    `🥛 <b>Amul protein</b> · 📍 ${place(user)}`,
-    `✅ <b>${inCount}</b> in stock · ❌ <b>${products.length - inCount}</b> sold out`,
-    ''
-  ]
-  if (!slice.length) lines.push('<i>Nothing in stock right now — ⭐ something and I\'ll tell you when it\'s back.</i>')
-  for (const p of slice) {
-    lines.push(
-      `${p.inStock ? '✅' : '❌'} <b>${esc(shortName(p.name))}</b>${favs.has(p.sku) ? ' ⭐' : ''}`,
-      `      ${priceText(p)} · ${stockLine(p)}`
-    )
+  const lines = [`🥛 <b>Amul Protein</b> · 📍 ${place(user)}`]
+  let budget = MAX_LIST_CHARS
+  const section = (title, list) => {
+    lines.push('', `<b>${title}</b>`)
+    if (!list.length) lines.push('<i>Nothing right now.</i>')
+    for (const [i, p] of list.entries()) {
+      const line = `• ${nameLink(env, p)} — ${rupees(p.price)}${lowStock(p)}${marksFor(p.sku, marks)}`
+      budget -= shortName(p.name).length + 30
+      if (budget < 0) {
+        lines.push(`<i>…and ${list.length - i} more</i>`)
+        break
+      }
+      lines.push(line)
+    }
   }
-  lines.push('', `<i>Updated ${clock(at)} · tap a product for details</i>`)
+  section(`✅ In stock · ${inStock.length}`, inStock)
+  if (filter !== 'i') section(`❌ Sold out · ${soldOut.length}`, soldOut)
+  lines.push('', '<i>Tap a name to open it · ⭐ favourite · 🔔 tracking</i>', `<i>Updated ${clock(at)}</i>`)
 
-  const rows = slice.map((p) => [
-    btn(`${p.inStock ? '✅' : '❌'} ${favs.has(p.sku) ? '⭐ ' : ''}${shortName(p.name)}`, `P:${p.sku}:${back}`)
-  ])
-  if (pages > 1) {
-    rows.push([
-      btn(page > 0 ? '◀️ Prev' : '·', page > 0 ? `L:${page - 1}:${filter}` : 'noop'),
-      btn(`${page + 1} / ${pages}`, 'noop'),
-      btn(page < pages - 1 ? 'Next ▶️' : '·', page < pages - 1 ? `L:${page + 1}:${filter}` : 'noop')
+  return {
+    text: lines.join('\n'),
+    link_preview_options: NO_PREVIEW,
+    reply_markup: inline([
+      [btn('🔄 Refresh', `L:${filter}:r`), filter === 'i' ? btn('👁 Show all', 'L:a') : btn('✅ In stock only', 'L:i')],
+      [btn('⭐ Favourites', 'FL'), btn('🔔 Tracking', 'TL'), btn('🏠', 'H')]
     ])
   }
-  rows.push([
-    btn(filter === 'a' ? '● All' : '○ All', 'L:0:a'),
-    btn(filter === 'i' ? '● In stock only' : '○ In stock only', 'L:0:i')
-  ])
-  rows.push([btn('🔄 Refresh', `L:${page}:${filter}:r`), btn('🏠 Menu', 'H')])
-  return { text: lines.join('\n'), link_preview_options: NO_PREVIEW, reply_markup: inline(rows) }
 }
 
-export function productView(user, p, isFav, back) {
+const BACK = {
+  l: ['⬅️ All products', 'L:a'],
+  f: ['⬅️ Favourites', 'FL'],
+  t: ['⬅️ Tracking', 'TL']
+}
+
+export function productView(env, user, p, { fav, track }, back = 'l') {
   const lines = [
     `<b>${esc(p.name)}</b>`,
     '',
@@ -199,53 +219,88 @@ export function productView(user, p, isFav, back) {
   ]
   if (p.maxBuy) lines.push(`🛒 Max ${p.maxBuy} per order`)
   if (p.benefits.length) lines.push('', ...p.benefits.map((b) => `• ${esc(b)}`))
-  lines.push(
-    '',
-    isFav
-      ? p.inStock
-        ? '⭐ <b>In your favourites.</b>'
-        : '⭐ <b>In your favourites</b> — I\'ll ping you when it\'s back.'
-      : '<i>Tap ⭐ to get an alert when this is back in stock.</i>'
-  )
-  const backData = back === 'f' ? 'FL' : `L:${back.slice(1, -1)}:${back.slice(-1)}`
+  lines.push('')
+  if (fav) lines.push('⭐ In your favourites')
+  if (track) lines.push(p.inStock ? '🔔 <b>Tracking</b> — I\'ll alert you if it sells out and comes back.' : '🔔 <b>Tracking</b> — I\'ll alert you when it\'s back.')
+  else lines.push(`<i>Tap 🔔 Track to get an alert when it's ${p.inStock ? 'restocked' : 'back in stock'}.</i>`)
+
+  const [backText, backData] = BACK[back] ?? BACK.l
   return {
     text: lines.join('\n'),
     link_preview_options: p.image
       ? { url: p.image, prefer_large_media: true, show_above_text: true }
       : NO_PREVIEW,
     reply_markup: inline([
-      [isFav ? btn('💔 Remove from favourites', `F-:${p.sku}:${back}`) : btn('⭐ Add to favourites', `F+:${p.sku}:${back}`)],
+      [
+        fav ? btn('✖️ Unfavourite', `F-:${p.sku}:${back}`) : btn('⭐ Favourite', `F+:${p.sku}:${back}`),
+        track ? btn('🔕 Stop tracking', `T-:${p.sku}:${back}`) : btn('🔔 Track', `T+:${p.sku}:${back}`)
+      ],
       [urlBtn(p.inStock ? '🛒 Buy on Amul' : '🔗 View on Amul', productUrl(p.alias))],
-      [btn('⬅️ Back', backData), btn('🏠 Menu', 'H')]
+      [btn(backText, backData), btn('🏠', 'H')]
     ])
   }
 }
 
-export function favsView(user, favs, products, at = Date.now()) {
+/** Numbered list shared by Favourites and Tracking. */
+function numbered(env, items, bySku, extra) {
+  const lines = []
+  items.forEach((it, i) => {
+    const p = bySku.get(it.sku)
+    if (!p) {
+      lines.push(`${i + 1}. ❔ ${esc(shortName(it.name ?? it.sku))}`, '      <i>not sold in this region</i>')
+      return
+    }
+    lines.push(`${i + 1}. ${p.inStock ? '✅' : '❌'} ${nameLink(env, p)}`, `      ${rupees(p.price)} · ${stockLine(p)}${extra(p)}`)
+  })
+  return lines
+}
+
+export function favsView(env, user, favs, products, tracks, at = Date.now()) {
+  const bySku = new Map(products.map((p) => [p.sku, p]))
+  const lines = [`⭐ <b>Favourites</b> · 📍 ${place(user)}`, '']
+  const rows = []
+  if (!favs.length) {
+    lines.push(
+      'No favourites yet.',
+      '',
+      'Open any product (tap its name in 🥛 Products) and tap <b>⭐ Favourite</b>. ' +
+        'Favourites are your shortlist — track or untrack them here in one tap.'
+    )
+    rows.push([btn('🥛 Products', 'L:a'), btn('🏠', 'H')])
+  } else {
+    lines.push(...numbered(env, favs, bySku, (p) => (tracks.has(p.sku) ? ' · 🔔' : '')))
+    lines.push('', '<i>Tap a number to turn tracking on 🔔 / off 🔕.</i>', `<i>Updated ${clock(at)}</i>`)
+    rows.push(...chunk(favs.map((f, i) => btn(`${i + 1} ${tracks.has(f.sku) ? '🔔' : '🔕'}`, `FT:${f.sku}`)), GRID_COLS))
+    rows.push([btn('🔄 Refresh', 'FL:r'), btn('🔔 Tracking', 'TL'), btn('🏠', 'H')])
+  }
+  return { text: lines.join('\n'), link_preview_options: NO_PREVIEW, reply_markup: inline(rows) }
+}
+
+export function trackingView(env, user, tracks, products, at = Date.now()) {
   const mode = MODES[user.mode] ?? MODES.restock
   const bySku = new Map(products.map((p) => [p.sku, p]))
-  const lines = [`⭐ <b>Your favourites</b> · 📍 ${place(user)}`, '']
+  const lines = [`🔔 <b>Tracking</b> · 📍 ${place(user)}`, '']
   const rows = []
-
-  if (!favs.length) {
-    lines.push('No favourites yet.', '', 'Browse products and tap ⭐ on the ones you want — I\'ll alert you when they\'re back.')
-    rows.push([btn('🥛 Browse products', 'L:0:a')])
+  if (!tracks.length) {
+    lines.push(
+      'Not tracking anything yet.',
+      '',
+      'Open a product and tap <b>🔔 Track</b>, or tap a number in ⭐ Favourites.'
+    )
+    rows.push([btn('🥛 Products', 'L:a'), btn('⭐ Favourites', 'FL'), btn('🏠', 'H')])
+  } else {
+    lines.push(...numbered(env, tracks, bySku, () => ''))
+    lines.push(
+      '',
+      user.paused
+        ? '⏸ <b>Alerts are paused</b> — resume in ⚙️ Settings.'
+        : `I'll message you when these come back · ${mode.icon} ${mode.label}`,
+      '<i>Tap a number to stop tracking it.</i>',
+      `<i>Updated ${clock(at)}</i>`
+    )
+    rows.push(...chunk(tracks.map((t, i) => btn(`✖️ ${i + 1}`, `TR:${t.sku}`)), GRID_COLS))
+    rows.push([btn('🔄 Refresh', 'TL:r'), btn('⚙️ Settings', 'AL'), btn('🏠', 'H')])
   }
-  for (const f of favs) {
-    const p = bySku.get(f.sku)
-    if (p) {
-      lines.push(`${p.inStock ? '✅' : '❌'} <b>${esc(shortName(p.name))}</b>`, `      ${priceText(p)} · ${stockLine(p)}`)
-      rows.push([btn(`${p.inStock ? '✅' : '❌'} ${shortName(p.name)}`, `P:${f.sku}:f`)])
-    } else {
-      lines.push(`❔ <b>${esc(shortName(f.name ?? f.sku))}</b>`, '      not sold in this region')
-      rows.push([btn(`❔ ${shortName(f.name ?? f.sku)} — remove`, `F-:${f.sku}:f`)])
-    }
-  }
-  if (favs.length) {
-    lines.push('', `🔔 ${mode.icon} ${mode.label}${user.paused ? ' · ⏸ <b>paused</b>' : ''}`, `<i>Updated ${clock(at)}</i>`)
-    rows.push([btn('🔄 Refresh', 'FL:r'), btn('➕ Add more', 'L:0:a')])
-  }
-  rows.push([btn('🏠 Menu', 'H')])
   return { text: lines.join('\n'), link_preview_options: NO_PREVIEW, reply_markup: inline(rows) }
 }
 
@@ -255,35 +310,35 @@ export function pincodesView(user, pins) {
   if (!pins.length) lines.push('No pincode saved yet. Tap <b>➕ Add pincode</b>.')
   for (const { pincode, substore } of pins) {
     const active = pincode === user.pincode
-    lines.push(`${active ? '✅' : '▫️'} <b>${esc(pincode)}</b> · ${esc(region(substore))}${active ? '  <i>(active)</i>' : ''}`)
+    lines.push(`${active ? '✅' : '▫️'} <b>${esc(pincode)}</b>, ${esc(region(substore))}${active ? '  <i>(active)</i>' : ''}`)
     rows.push([
-      btn(`${active ? '✅ ' : ''}${pincode} · ${region(substore)}`, `PS:${pincode}`),
+      btn(`${active ? '✅ ' : ''}${pincode}, ${region(substore)}`, `PS:${pincode}`),
       btn('🗑', `PD:${pincode}`)
     ])
   }
   if (pins.length) lines.push('', 'Stock and alerts follow your <b>active</b> pincode. Tap one to switch.')
-  rows.push([btn('➕ Add pincode', 'PA')], [btn('🏠 Menu', 'H')])
+  rows.push([btn('➕ Add pincode', 'PA'), btn('🏠', 'H')])
   return { text: lines.join('\n'), link_preview_options: NO_PREVIEW, reply_markup: inline(rows) }
 }
 
-export function alertsView(user, env) {
-  const lines = ['🔔 <b>Alert settings</b>', '', 'How should I ping you when a favourite is back?', '']
+export function settingsView(user, env) {
+  const lines = ['⚙️ <b>Settings</b>', '', 'How should I alert you when a tracked product is back?', '']
   for (const [key, m] of Object.entries(MODES)) {
     lines.push(`${m.icon} <b>${m.label}</b>${user.mode === key ? '  ✅' : ''}`, `      <i>${esc(modeHelp(key, env))}</i>`)
   }
-  lines.push('', user.paused ? 'Status: ⏸ <b>Paused</b> — no alerts until you resume.' : 'Status: 🟢 <b>On</b>')
+  lines.push('', user.paused ? 'Alerts: ⏸ <b>Paused</b> — nothing until you resume.' : 'Alerts: 🟢 <b>On</b>')
   const rows = Object.entries(MODES).map(([key, m]) => [
     btn(`${user.mode === key ? '✅ ' : ''}${m.icon} ${m.label}`, `AM:${key}`)
   ])
-  rows.push([btn(user.paused ? '▶️ Resume alerts' : '⏸ Pause alerts', 'AP')], [btn('🏠 Menu', 'H')])
+  rows.push([btn(user.paused ? '▶️ Resume alerts' : '⏸ Pause alerts', 'AP'), btn('🏠', 'H')])
   return { text: lines.join('\n'), link_preview_options: NO_PREVIEW, reply_markup: inline(rows) }
 }
 
-/** Buttons under an alert message; `isFav` decides "stop watching" vs "watch again". */
-export function alertButtons(p, { mode, isFav, acked = false }) {
+/** Buttons under an alert message. */
+export function alertButtons(p, { mode, tracking }) {
   const rows = [[urlBtn('🛒 Buy now', productUrl(p.alias))]]
-  if (mode === 'repeat' && isFav && !acked) rows.push([btn('✅ Got it — stop reminders', `ACK:${p.sku}`)])
-  rows.push([isFav ? btn('💔 Stop watching', `F-:${p.sku}:x`) : btn('⭐ Watch again', `F+:${p.sku}:x`)])
+  if (mode === 'repeat' && tracking) rows.push([btn('✅ Got it — stop reminders', `ACK:${p.sku}`)])
+  rows.push([tracking ? btn('🔕 Stop tracking', `T-:${p.sku}:x`) : btn('🔔 Track again', `T+:${p.sku}:x`)])
   return inline(rows)
 }
 
@@ -296,13 +351,13 @@ export function alertView(p, w, kind, env) {
     `📍 ${place(w)}`,
     ''
   ]
-  if (w.mode === 'once') lines.push('<i>One-time alert — removed from your favourites.</i>')
+  if (w.mode === 'once') lines.push('<i>One-time alert — tracking is now off for this product.</i>')
   else if (w.mode === 'repeat') lines.push(`<i>I'll remind you every ${Number(env?.REMIND_MINUTES) || 15} min until you tap “Got it”.</i>`)
   else lines.push('⚡ <i>These sell out fast!</i>')
   return {
     text: lines.join('\n'),
     link_preview_options: p.image ? { url: p.image, prefer_large_media: true, show_above_text: true } : NO_PREVIEW,
-    reply_markup: alertButtons(p, { mode: w.mode, isFav: w.mode !== 'once' })
+    reply_markup: alertButtons(p, { mode: w.mode, tracking: w.mode !== 'once' })
   }
 }
 
@@ -312,14 +367,15 @@ export function helpView(env) {
       'ℹ️ <b>How it works</b>',
       '',
       '1. 📍 Save your pincode — Amul stock is per region.',
-      '2. 🥛 Browse products and tap ⭐ on what you want.',
-      '3. 🔔 I check every minute and message you when a ⭐ item is back.',
+      '2. 🥛 Open Products and tap any name to see it.',
+      '3. ⭐ <b>Favourite</b> it to keep it on your shortlist.',
+      '4. 🔔 <b>Track</b> it to get a message when it\'s back in stock (I check every minute).',
       '',
-      '<b>Alert modes</b>',
+      '<b>Alert modes</b> (⚙️ Settings)',
       ...Object.entries(MODES).map(([k, m]) => `${m.icon} <b>${m.label}</b> — ${esc(modeHelp(k, env))}`),
       '',
       '<b>Commands</b> (or just use the buttons)',
-      '/products · /favourites · /setpincode · /pincodes · /alerts · /status'
+      '/products · /favourites · /tracking · /setpincode · /pincodes · /settings · /status'
     ].join('\n'),
     link_preview_options: NO_PREVIEW,
     reply_markup: mainKeyboard
@@ -337,7 +393,7 @@ export function statusView(user, sweep) {
     }
     for (const e of sweep.errors ?? []) lines.push(`⚠️ ${esc(e)}`)
     if (!Object.keys(sweep.regions ?? {}).length && !(sweep.errors ?? []).length) {
-      lines.push('<i>No one is watching anything yet.</i>')
+      lines.push('<i>No one is tracking anything yet.</i>')
     }
   }
   lines.push('', `📍 You: ${user.pincode ? place(user) : 'no pincode'}${user.paused ? ' · ⏸ alerts paused' : ''}`)

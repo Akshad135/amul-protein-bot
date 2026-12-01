@@ -169,7 +169,7 @@ async function notify(env, substore, products, restocked, { reminders }) {
     try {
       await send(env, w.chat_id, alertView(p, w, kind, env))
       sent++
-      if (w.mode === 'once') await db.removeFav(env, w.chat_id, w.sku)
+      if (w.mode === 'once') await db.removeTrack(env, w.chat_id, w.sku)
       else await db.markAlerted(env, w.chat_id, w.sku)
     } catch (err) {
       if (isUnreachable(err)) {

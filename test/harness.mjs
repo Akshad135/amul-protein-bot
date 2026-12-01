@@ -5,10 +5,11 @@
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, readdirSync } from 'node:fs'
 
-export function makeD1() {
+export function makeD1({ upTo = Infinity } = {}) {
   const db = new DatabaseSync(':memory:')
   const dir = new URL('../migrations/', import.meta.url)
-  for (const f of readdirSync(dir).sort()) db.exec(readFileSync(new URL(f, dir), 'utf8'))
+  for (const f of readdirSync(dir).sort().slice(0, upTo)) db.exec(readFileSync(new URL(f, dir), 'utf8'))
+  const migrate = (f) => db.exec(readFileSync(new URL(f, dir), 'utf8'))
 
   class Stmt {
     constructor(sql, params = []) { this.sql = sql; this.params = params }
@@ -28,6 +29,7 @@ export function makeD1() {
   }
   return {
     raw: db,
+    migrate,
     prepare: (sql) => new Stmt(sql),
     async batch(stmts) {
       db.exec('BEGIN')
@@ -74,7 +76,7 @@ export const tap = (data, markup, from = FROM) => ({
 /** Render a recorded call like Telegram would (roughly) for eyeballing. */
 export function render({ method, payload }) {
   const text = (payload.text ?? '')
-    .replace(/<\/?(b|i|s|code)>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    .replace(/<a href="[^"]*">([^<]*)<\/a>/g, '[$1]↗').replace(/<\/?(b|i|s|code)>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
   const kb = payload.reply_markup?.inline_keyboard?.map((r) => r.map((k) => `[${k.text}]`).join(' ')).join('\n') ?? ''
   const rk = payload.reply_markup?.keyboard ? '(bottom keyboard: ' + payload.reply_markup.keyboard.flat().map((k) => k.text).join(' | ') + ')' : ''
   const fr = payload.reply_markup?.force_reply ? '(reply box opens: "' + payload.reply_markup.input_field_placeholder + '")' : ''
