@@ -36,7 +36,7 @@ async function setup(env, origin) {
     }),
     description: await call('setMyDescription', {
       description:
-        'I watch shop.amul.com every minute and message you the moment a protein product you track is back in stock at your pincode.\n\nUnofficial fan-made bot — not affiliated with Amul / GCMMF.\n\nTap Start to begin.'
+        'I watch shop.amul.com every minute and message you the moment a protein product you track is back in stock at your pincode.\n\nTap Start to begin.'
     }),
     // Read back what Telegram actually stored.
     stored: {
