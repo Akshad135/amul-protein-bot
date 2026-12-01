@@ -37,7 +37,12 @@ async function setup(env, origin) {
     description: await call('setMyDescription', {
       description:
         'I watch shop.amul.com every minute and message you the moment a protein product you track is back in stock at your pincode.\n\nUnofficial fan-made bot — not affiliated with Amul / GCMMF.\n\nTap Start to begin.'
-    })
+    }),
+    // Read back what Telegram actually stored.
+    stored: {
+      short_description: await tg(env, 'getMyShortDescription').then((r) => r.short_description, (e) => e.message),
+      description: await tg(env, 'getMyDescription').then((r) => r.description, (e) => e.message)
+    }
   }
 }
 
