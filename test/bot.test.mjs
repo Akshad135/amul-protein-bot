@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { makeD1, fakeTelegram, msg, tap, render } from './harness.mjs'
 import { handleUpdate } from '../src/bot.js'
 import { sweep } from '../src/stock.js'
+import { splitName } from '../src/views.js'
 
 const env = {
   DB: makeD1(), BOT_TOKEN: 'x', BOT_USERNAME: 'AmulProteinWatchBot',
@@ -31,6 +32,19 @@ test('migration 0002 keeps old favourites as tracked + favourite', () => {
   assert.deepEqual({ ...d1.raw.prepare('SELECT chat_id, sku, name, acked, last_alert_at FROM tracks').get() },
     { chat_id: 1, sku: 'S1', name: 'Whey', acked: 1, last_alert_at: 5 })
   assert.deepEqual({ ...d1.raw.prepare('SELECT chat_id, sku, name FROM favs').get() }, { chat_id: 1, sku: 'S1', name: 'Whey' })
+})
+
+test('splitName separates title and pack for every naming style', () => {
+  const cases = {
+    'Amul Whey Protein, 32 g | Pack of 30 Sachets': ['Whey Protein', '30 × 32 g sachets'],
+    'Amul Chocolate Whey Protein Gift Pack, 34 g | Pack of 10 sachets': ['Chocolate Whey Protein Gift Pack', '10 × 34 g sachets'],
+    'Amul Kool Protein Milkshake | Arabica Coffee, 180 mL | Pack of 8': ['Kool Protein Milkshake · Arabica Coffee', '8 × 180 mL'],
+    'Amul High Protein Cubes 190 g | Pack of 5': ['High Protein Cubes', '5 × 190 g'],
+    'Amul High Protein Milk, 250 mL | Pack of 32': ['High Protein Milk', '32 × 250 mL'],
+    'Amul Protein Bar': ['Protein Bar', ''],
+    'Amul Paneer, 1 kg': ['Paneer', '1 kg']
+  }
+  for (const [name, [title, pack]] of Object.entries(cases)) assert.deepEqual(splitName(name), { title, pack }, name)
 })
 
 test('full user flow against live Amul', async () => {
@@ -63,13 +77,17 @@ test('full user flow against live Amul', async () => {
   // Product list: one message, names are deep links, only a few buttons
   await step(msg('🥛 Products'))
   const list = last().payload
-  assert.match(list.text, /✅ In stock · \d+/)
-  assert.match(list.text, /❌ Sold out · \d+/)
-  assert.ok(buttons(last()).length <= 5, 'no button wall')
-  const sku = list.text.match(/start=p_([A-Za-z0-9_-]+)/)[1] // first in-stock product
-  await step(tap('L:i'))
-  assert.doesNotMatch(last().payload.text, /Sold out ·/)
-  await step(tap('L:a:r'))
+  assert.match(list.text, /✅ \d+ in stock · ❌ \d+ sold out/)
+  assert.equal((list.text.match(/start=p_/g) ?? []).length, 10, '10 per page')
+  assert.match(list.text, /<b>1\.<\/b> <a href=.*\n {6}.+ \| ₹[\d,]+ \| (✅|❌)/)
+  assert.ok(buttons(last()).some((k) => k.callback_data === 'L:a:1'), 'next page')
+  assert.ok(buttons(last()).length <= 8, 'no button wall')
+  await step(tap('L:a:1'))
+  assert.match(last().payload.text, /<b>11\.<\/b>/)
+  await step(tap('L:i:0'))
+  assert.doesNotMatch(last().payload.text, /\| ❌ Sold out/)
+  const sku = last().payload.text.match(/start=p_([A-Za-z0-9_-]+)/)[1] // an in-stock product
+  await step(tap('L:a:0:r'))
   assert.equal(toast(), '🔄 Updated')
 
   // Tap a name -> link sends "/start p_<sku>": bubble deleted, card sent
@@ -89,7 +107,7 @@ test('full user flow against live Amul', async () => {
 
   // Favourites: numbered list, tap number to track
   await step(msg('⭐ Favourites'))
-  assert.match(last().payload.text, /1\. ✅ <a href=/)
+  assert.match(last().payload.text, /<b>1\.<\/b> <a href=/)
   assert.deepEqual(buttons(last())[0], { text: '1 🔕', callback_data: `FT:${sku}` })
   await step(tap(`FT:${sku}`))
   assert.equal(q('SELECT COUNT(*) n FROM tracks WHERE sku = ?', sku).n, 1)

@@ -7,7 +7,7 @@
  *
  * Callback data map (max 64 bytes):
  *   H                    home
- *   L:<a|i>[:r]          product list (a = all, i = in stock only, r = refresh)
+ *   L:<a|i>[:<page>[:r]] product list (a = all, i = in stock only, r = refresh)
  *   P:<sku>:<back>       product card
  *   F+ / F-:<sku>:<back> favourite / unfavourite (from a card)
  *   T+ / T-:<sku>:<back> track / untrack (from a card or alert)
@@ -38,8 +38,8 @@ export const MODES = {
 
 const NO_PREVIEW = { is_disabled: true }
 const GRID_COLS = 5
-// Stay well under Telegram's 4096-character message limit.
-const MAX_LIST_CHARS = 3500
+const PAGE_SIZE = 10
+const LOW_STOCK = 50
 
 const btn = (text, callback_data) => ({ text, callback_data })
 const urlBtn = (text, url) => ({ text, url })
@@ -77,6 +77,36 @@ export const shortName = (name) =>
     .replace(/\s*\|\s*Pack of (\d+)(\s+\w+)?\s*$/i, ' × $1')
     .replace(/\s*\|\s*/g, ' · ')
 
+const UNITS = { g: 'g', kg: 'kg', ml: 'mL', l: 'L' }
+
+/**
+ * Split Amul's product name into a title and a pack description:
+ *   "Amul Kool Protein Milkshake | Vanilla, 180 mL | Pack of 8"
+ *     -> { title: "Kool Protein Milkshake · Vanilla", pack: "8 × 180 mL" }
+ *   "Amul Whey Protein, 32 g | Pack of 30 Sachets"
+ *     -> { title: "Whey Protein", pack: "30 × 32 g sachets" }
+ */
+export function splitName(name) {
+  let rest = String(name).replace(/^Amul\s+/i, '').trim()
+  let count = null
+  let packUnit = ''
+  const pack = rest.match(/\s*\|\s*Pack of (\d+)(?:\s+([A-Za-z]+))?\s*$/i)
+  if (pack) {
+    count = pack[1]
+    packUnit = (pack[2] ?? '').toLowerCase()
+    rest = rest.slice(0, pack.index)
+  }
+  let size = null
+  const sz = rest.match(/,?\s*(\d+(?:\.\d+)?)\s*(kg|g|ml|l)\s*$/i)
+  if (sz) {
+    size = `${sz[1]} ${UNITS[sz[2].toLowerCase()]}`
+    rest = rest.slice(0, sz.index)
+  }
+  const title = rest.replace(/\s*\|\s*/g, ' · ').replace(/[,\s]+$/, '').trim()
+  const amount = count && size ? `${count} × ${size}` : count ? `Pack of ${count}` : size
+  return { title: title || String(name), pack: [amount, packUnit].filter(Boolean).join(' ') }
+}
+
 const rupees = (n) => `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
 
 const priceText = (p) =>
@@ -84,8 +114,8 @@ const priceText = (p) =>
     ? `${rupees(p.price)} <s>${rupees(p.mrp)}</s> (${Math.round((1 - p.price / p.mrp) * 100)}% off)`
     : rupees(p.price)
 
-const stockLine = (p) => (p.inStock ? `${p.units} left` : 'sold out')
-const lowStock = (p) => (p.inStock && p.units <= 50 ? ` · 🔥 ${p.units} left` : '')
+const stockBadge = (p) =>
+  !p.inStock ? '❌ Sold out' : p.units <= LOW_STOCK ? `✅ Only ${p.units} left` : '✅ In stock'
 
 const place = (user) => `${esc(user.pincode)}, ${esc(region(user.substore))}`
 
@@ -103,6 +133,16 @@ export function nameLink(env, p, text = shortName(p.name)) {
 }
 
 const marksFor = (sku, marks) => `${marks.favs.has(sku) ? ' ⭐' : ''}${marks.tracks.has(sku) ? ' 🔔' : ''}`
+const NO_MARKS = { favs: new Set(), tracks: new Set() }
+
+/** Two-line list entry:  "3. Whey Protein ⭐"  /  "30 × 32 g sachets | ₹2,400 | ✅ In stock" */
+function itemLines(env, p, n, marks = NO_MARKS) {
+  const { title, pack } = splitName(p.name)
+  return [
+    `<b>${n}.</b> ${nameLink(env, p, title)}${marksFor(p.sku, marks)}`,
+    `      ${[esc(pack), rupees(p.price), stockBadge(p)].filter(Boolean).join(' | ')}`
+  ]
+}
 
 // ---------- views ----------
 
@@ -168,39 +208,42 @@ export const needPincodeView = () => ({
   reply_markup: inline([[btn('➕ Add pincode', 'PA')]])
 })
 
-/** One message, all products, names are tap-to-open links. */
-export function productsView(env, user, products, marks, { filter = 'a', at = Date.now() } = {}) {
-  const byName = [...products].sort((a, b) => shortName(a.name).localeCompare(shortName(b.name)))
-  const inStock = byName.filter((p) => p.inStock)
-  const soldOut = byName.filter((p) => !p.inStock)
+/** Paged A–Z list, 10 per page; names are tap-to-open links. */
+export function productsView(env, user, products, marks, { filter = 'a', page = 0, at = Date.now() } = {}) {
+  const sorted = [...products].sort(
+    (a, b) => splitName(a.name).title.localeCompare(splitName(b.name).title) || a.price - b.price
+  )
+  const list = filter === 'i' ? sorted.filter((p) => p.inStock) : sorted
+  const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE))
+  page = Math.min(Math.max(0, page), pages - 1)
+  const slice = list.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
+  const inCount = products.filter((p) => p.inStock).length
 
-  const lines = [`🥛 <b>Amul Protein</b> · 📍 ${place(user)}`]
-  let budget = MAX_LIST_CHARS
-  const section = (title, list) => {
-    lines.push('', `<b>${title}</b>`)
-    if (!list.length) lines.push('<i>Nothing right now.</i>')
-    for (const [i, p] of list.entries()) {
-      const line = `• ${nameLink(env, p)} — ${rupees(p.price)}${lowStock(p)}${marksFor(p.sku, marks)}`
-      budget -= shortName(p.name).length + 30
-      if (budget < 0) {
-        lines.push(`<i>…and ${list.length - i} more</i>`)
-        break
-      }
-      lines.push(line)
-    }
-  }
-  section(`✅ In stock · ${inStock.length}`, inStock)
-  if (filter !== 'i') section(`❌ Sold out · ${soldOut.length}`, soldOut)
-  lines.push('', '<i>Tap a name to open it · ⭐ favourite · 🔔 tracking</i>', `<i>Updated ${clock(at)}</i>`)
+  const lines = [
+    `🥛 <b>Amul Protein</b>${filter === 'i' ? ' · <i>in stock only</i>' : ''}`,
+    `📍 ${place(user)}`,
+    `✅ ${inCount} in stock · ❌ ${products.length - inCount} sold out`,
+    ''
+  ]
+  if (!slice.length) lines.push('<i>Nothing in stock right now — 🔔 track something and I\'ll tell you when it\'s back.</i>', '')
+  slice.forEach((p, i) => lines.push(...itemLines(env, p, page * PAGE_SIZE + i + 1, marks), ''))
+  const legend = slice.some((p) => marks.favs.has(p.sku) || marks.tracks.has(p.sku)) ? ' · ⭐ favourite · 🔔 tracking' : ''
+  lines.push(`<i>Tap a name to open it${legend}</i>`, `<i>Updated ${clock(at)}</i>`)
 
-  return {
-    text: lines.join('\n'),
-    link_preview_options: NO_PREVIEW,
-    reply_markup: inline([
-      [btn('🔄 Refresh', `L:${filter}:r`), filter === 'i' ? btn('👁 Show all', 'L:a') : btn('✅ In stock only', 'L:i')],
-      [btn('⭐ Favourites', 'FL'), btn('🔔 Tracking', 'TL'), btn('🏠', 'H')]
+  const rows = []
+  if (pages > 1) {
+    rows.push([
+      page > 0 ? btn('◀️ Prev', `L:${filter}:${page - 1}`) : btn('·', 'noop'),
+      btn(`${page + 1} / ${pages}`, 'noop'),
+      page < pages - 1 ? btn('Next ▶️', `L:${filter}:${page + 1}`) : btn('·', 'noop')
     ])
   }
+  rows.push([
+    btn('🔄 Refresh', `L:${filter}:${page}:r`),
+    filter === 'i' ? btn('📋 Show all', 'L:a:0') : btn('✅ In stock only', 'L:i:0')
+  ])
+  rows.push([btn('⭐ Favourites', 'FL'), btn('🔔 Tracking', 'TL'), btn('🏠', 'H')])
+  return { text: lines.join('\n'), link_preview_options: NO_PREVIEW, reply_markup: inline(rows) }
 }
 
 const BACK = {
@@ -210,8 +253,10 @@ const BACK = {
 }
 
 export function productView(env, user, p, { fav, track }, back = 'l') {
+  const { title, pack } = splitName(p.name)
   const lines = [
-    `<b>${esc(p.name)}</b>`,
+    `<b>${esc(title)}</b>`,
+    `<i>${esc(pack)}</i>`,
     '',
     p.inStock ? `✅ <b>In stock</b> · ${p.units} left` : '❌ <b>Sold out</b>',
     `💰 ${priceText(p)}`,
@@ -242,15 +287,12 @@ export function productView(env, user, p, { fav, track }, back = 'l') {
 }
 
 /** Numbered list shared by Favourites and Tracking. */
-function numbered(env, items, bySku, extra) {
+function numbered(env, items, bySku, marks) {
   const lines = []
   items.forEach((it, i) => {
     const p = bySku.get(it.sku)
-    if (!p) {
-      lines.push(`${i + 1}. ❔ ${esc(shortName(it.name ?? it.sku))}`, '      <i>not sold in this region</i>')
-      return
-    }
-    lines.push(`${i + 1}. ${p.inStock ? '✅' : '❌'} ${nameLink(env, p)}`, `      ${rupees(p.price)} · ${stockLine(p)}${extra(p)}`)
+    if (p) lines.push(...itemLines(env, p, i + 1, marks), '')
+    else lines.push(`<b>${i + 1}.</b> ${esc(splitName(it.name ?? it.sku).title)}`, '      <i>❔ not sold in this region</i>', '')
   })
   return lines
 }
@@ -268,8 +310,8 @@ export function favsView(env, user, favs, products, tracks, at = Date.now()) {
     )
     rows.push([btn('🥛 Products', 'L:a'), btn('🏠', 'H')])
   } else {
-    lines.push(...numbered(env, favs, bySku, (p) => (tracks.has(p.sku) ? ' · 🔔' : '')))
-    lines.push('', '<i>Tap a number to turn tracking on 🔔 / off 🔕.</i>', `<i>Updated ${clock(at)}</i>`)
+    lines.push(...numbered(env, favs, bySku, { favs: new Set(), tracks }))
+    lines.push('<i>Tap a number below to turn tracking on 🔔 / off 🔕.</i>', `<i>Updated ${clock(at)}</i>`)
     rows.push(...chunk(favs.map((f, i) => btn(`${i + 1} ${tracks.has(f.sku) ? '🔔' : '🔕'}`, `FT:${f.sku}`)), GRID_COLS))
     rows.push([btn('🔄 Refresh', 'FL:r'), btn('🔔 Tracking', 'TL'), btn('🏠', 'H')])
   }
@@ -289,13 +331,12 @@ export function trackingView(env, user, tracks, products, at = Date.now()) {
     )
     rows.push([btn('🥛 Products', 'L:a'), btn('⭐ Favourites', 'FL'), btn('🏠', 'H')])
   } else {
-    lines.push(...numbered(env, tracks, bySku, () => ''))
+    lines.push(...numbered(env, tracks, bySku))
     lines.push(
-      '',
       user.paused
         ? '⏸ <b>Alerts are paused</b> — resume in ⚙️ Settings.'
         : `I'll message you when these come back · ${mode.icon} ${mode.label}`,
-      '<i>Tap a number to stop tracking it.</i>',
+      '<i>Tap a number below to stop tracking it.</i>',
       `<i>Updated ${clock(at)}</i>`
     )
     rows.push(...chunk(tracks.map((t, i) => btn(`✖️ ${i + 1}`, `TR:${t.sku}`)), GRID_COLS))
@@ -346,7 +387,8 @@ export function alertView(p, w, kind, env) {
   const lines = [
     kind === 'restock' ? '🚨 <b>Back in stock!</b>' : '⏰ <b>Still in stock</b>',
     '',
-    `<b>${esc(p.name)}</b>`,
+    `<b>${esc(splitName(p.name).title)}</b>`,
+    `<i>${esc(splitName(p.name).pack)}</i>`,
     `💰 ${priceText(p)} · ${p.units} left`,
     `📍 ${place(w)}`,
     ''

@@ -183,7 +183,7 @@ async function route(env, user, cq) {
   const chatId = user.chat_id
   const msgId = cq.message.message_id
   const show = (view) => edit(env, chatId, msgId, view)
-  const [kind, a, b] = String(cq.data ?? '').split(':')
+  const [kind, a, b, c] = String(cq.data ?? '').split(':')
 
   const regionProducts = async (fresh = false) => {
     if (!user.substore) {
@@ -215,10 +215,12 @@ async function route(env, user, cq) {
     }
 
     case 'L': {
-      const products = await regionProducts(b === 'r')
+      // L:<a|i>:<page>[:r]
+      const products = await regionProducts(c === 'r')
       if (!products) return
-      await show(v.productsView(env, user, products, await marks(env, chatId), { filter: a === 'i' ? 'i' : 'a' }))
-      return b === 'r' ? '🔄 Updated' : undefined
+      const opts = { filter: a === 'i' ? 'i' : 'a', page: Number(b) || 0 }
+      await show(v.productsView(env, user, products, await marks(env, chatId), opts))
+      return c === 'r' ? '🔄 Updated' : undefined
     }
 
     case 'P': {
