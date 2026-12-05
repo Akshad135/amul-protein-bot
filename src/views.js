@@ -463,7 +463,7 @@ export function healthView(kind, { errors = [], fails = 0, since }, now = Date.n
   }[kind]
   if (kind !== 'up') {
     lines.push('', '<b>Errors:</b>', ...errors.slice(0, 5).map((e) => `<code>${esc(e)}</code>`))
-    lines.push('', '<i>Likely cause: Amul changed its site/API. Check src/amul.js and `pnpm tail`.</i>')
+    lines.push('', '<i>Likely cause: Amul changed its site/API. Check <code>src/amul.js</code> and <code>pnpm tail</code>.</i>')
   }
   return { text: lines.join('\n'), link_preview_options: NO_PREVIEW }
 }
