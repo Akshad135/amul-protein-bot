@@ -187,7 +187,10 @@ async function notify(env, substore, products, restocked, { reminders }) {
 export async function sweep(env) {
   const started = Date.now()
   const summary = { at: started, regions: {}, errors: [] }
-  for (const substore of await db.watchedSubstores(env)) {
+  let substores = await db.watchedSubstores(env)
+  // Nobody tracking: still check one region, so a broken Amul API is noticed.
+  if (!substores.length) substores = [(await db.anySubstore(env)) ?? env.PROBE_SUBSTORE ?? 'gujarat']
+  for (const substore of substores) {
     try {
       summary.regions[substore] = await refresh(env, substore)
     } catch (err) {

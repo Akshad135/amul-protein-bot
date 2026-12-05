@@ -72,7 +72,8 @@ chat ID (`pnpm wrangler secret put ADMIN_CHAT`) and the bot messages you, with t
 errors, after 3 failed checks in a row; again every 6 h while it stays broken; and once when it
 recovers. A check also fails if products stop carrying the fields stock detection needs
 (`sku`, `name`, `price`, `available`, `inventory_quantity`), so a silent API change can't make
-everything look sold out. Checks only run while someone tracks a product.
+everything look sold out. The cron checks every
+minute even when nobody tracks anything (it probes one region, default `gujarat`).
 
 ## Layout
 

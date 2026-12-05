@@ -47,6 +47,12 @@ test('splitName separates title and pack for every naming style', () => {
   for (const [name, [title, pack]] of Object.entries(cases)) assert.deepEqual(splitName(name), { title, pack }, name)
 })
 
+test('cron still checks one region when nobody tracks anything', async () => {
+  const s = await sweep(env)
+  assert.deepEqual(s.errors, [])
+  assert.ok(s.regions.gujarat.products > 0)
+})
+
 test('full user flow against live Amul', async () => {
   // /start: welcome + 5-button bottom keyboard, then pincode prompt
   let calls = await step(msg('/start'))

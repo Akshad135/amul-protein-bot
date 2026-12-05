@@ -142,6 +142,12 @@ export async function watchedSubstores(env) {
   return results.map((r) => r.substore)
 }
 
+/** Any region a user has picked (health probe when nobody is tracking). */
+export async function anySubstore(env) {
+  const row = await env.DB.prepare('SELECT substore FROM users WHERE substore IS NOT NULL LIMIT 1').first()
+  return row?.substore ?? null
+}
+
 // ---------- meta ----------
 
 export async function getMeta(env, key) {
