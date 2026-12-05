@@ -62,9 +62,17 @@ pnpm test                                          # full flow vs live Amul, fak
 pnpm tail                                      # live logs
 curl "https://<worker>/sweep?key=<WEBHOOK_SECRET>" # force a stock check
 curl "https://<worker>/testalert?key=<WEBHOOK_SECRET>&chat=<chat_id>" # sample restock alert
+curl "https://<worker>/testalert?key=<WEBHOOK_SECRET>&chat=<chat_id>&kind=health" # sample breakage alert
 ```
 
 In the bot: `/status` shows when stock was last checked.
+
+**Breakage alerts.** Amul's API is private and can change. Set `ADMIN_CHAT` to your Telegram
+chat ID (`pnpm wrangler secret put ADMIN_CHAT`) and the bot messages you, with the exact
+errors, after 3 failed checks in a row; again every 6 h while it stays broken; and once when it
+recovers. A check also fails if products stop carrying the fields stock detection needs
+(`sku`, `name`, `price`, `available`, `inventory_quantity`), so a silent API change can't make
+everything look sold out. Checks only run while someone tracks a product.
 
 ## Layout
 

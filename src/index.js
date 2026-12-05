@@ -4,11 +4,13 @@
  *   GET  /setup?key=…      register webhook + command menu (run once after deploy)
  *   GET  /sweep?key=…      run a stock check now
  *   GET  /testalert?key=…&chat=ID  send one sample restock alert to that chat
+ *                          (&kind=health: sample "Amul checks failing" alert)
  *   cron (every minute)    stock check + alerts
  */
 import { handleUpdate } from './bot.js'
 import { sweep, testAlert } from './stock.js'
-import { tg } from './tg.js'
+import { tg, send } from './tg.js'
+import { healthView } from './views.js'
 
 const COMMANDS = [
   { command: 'products', description: '🥛 All protein products' },
@@ -83,6 +85,11 @@ export default {
       if (!keyOk(url, env)) return new Response('forbidden', { status: 403 })
       const chat = Number(url.searchParams.get('chat'))
       if (!Number.isSafeInteger(chat) || chat === 0) return new Response('chat=<id> required', { status: 400 })
+      if (url.searchParams.get('kind') === 'health') {
+        const sample = { errors: ['gujarat: GET /api/1/entity/ms.products -> HTTP 401: Unauthorized'], fails: 3, since: Date.now() - 3 * 60_000 }
+        await send(env, chat, healthView('down', sample))
+        return Response.json({ sent: true, kind: 'health' })
+      }
       return Response.json(await testAlert(env, chat))
     }
 

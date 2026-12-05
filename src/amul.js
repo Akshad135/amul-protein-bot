@@ -32,6 +32,14 @@ const HEADERS = {
     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
 }
 
+// Fields without which stock detection is wrong.
+const REQUIRED = ['sku', 'name', 'price', 'available', 'inventory_quantity']
+
+/** First ~160 chars of a response body, tags stripped, for error messages. */
+const snippet = (text) =>
+  String(text ?? '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, 160)
+
 export class AmulError extends Error {
   constructor(message, code) {
     super(message)
@@ -103,7 +111,13 @@ export class Session {
     const res = await this.#fetch(`/api/1/entity/ms.products?${q.join('&')}`)
     const json = await res.json()
     if (!Array.isArray(json.data)) {
-      throw new AmulError('product response had no data array', 'BAD_SHAPE')
+      throw new AmulError(`product response had no data array: ${snippet(JSON.stringify(json))}`, 'BAD_SHAPE')
+    }
+    // If Amul renames or drops a field we rely on, every product would look
+    // sold out. Fail loudly instead.
+    const missing = REQUIRED.filter((f) => json.data.length && json.data.every((p) => p[f] === undefined))
+    if (missing.length) {
+      throw new AmulError(`products missing field(s): ${missing.join(', ')}`, 'BAD_SHAPE')
     }
     return json.data.map(normalize)
   }
@@ -125,7 +139,8 @@ export class Session {
       if (m) this.cookies[m[1].trim()] = m[2]
     }
     if (!res.ok) {
-      throw new AmulError(`${method} ${path.split('?')[0]} -> HTTP ${res.status}`, res.status)
+      const body = snippet(await res.text().catch(() => ''))
+      throw new AmulError(`${method} ${path.split('?')[0]} -> HTTP ${res.status}${body ? `: ${body}` : ''}`, res.status)
     }
     return res
   }

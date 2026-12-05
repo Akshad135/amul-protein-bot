@@ -451,3 +451,19 @@ export function statusView(user, sweep) {
   lines.push('', `📍 You: ${user.pincode ? place(user) : 'no pincode'}${user.paused ? ' · ⏸ alerts paused' : ''}`)
   return { text: lines.join('\n'), link_preview_options: NO_PREVIEW }
 }
+
+/** Admin message: Amul checks broke, are still broken, or recovered. */
+export function healthView(kind, { errors = [], fails = 0, since }, now = Date.now()) {
+  const mins = Math.max(1, Math.round((now - since) / 60_000))
+  const dur = mins < 120 ? `${mins} min` : `${Math.round(mins / 60)} h`
+  const lines = {
+    down: ['🔴 <b>Amul checks are failing</b>', '', `${fails} checks in a row failed (since ${clock(since)}). No alerts go out until this is fixed.`],
+    still: ['🔴 <b>Amul checks still failing</b>', '', `Down for ${dur} (since ${clock(since)}).`],
+    up: ['🟢 <b>Amul checks recovered</b>', '', `Back to normal after ${dur}.`]
+  }[kind]
+  if (kind !== 'up') {
+    lines.push('', '<b>Errors:</b>', ...errors.slice(0, 5).map((e) => `<code>${esc(e)}</code>`))
+    lines.push('', '<i>Likely cause: Amul changed its site/API. Check src/amul.js and `pnpm tail`.</i>')
+  }
+  return { text: lines.join('\n'), link_preview_options: NO_PREVIEW }
+}

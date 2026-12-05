@@ -8,7 +8,7 @@
 import { Session, AmulError } from './amul.js'
 import * as db from './db.js'
 import { send, isUnreachable } from './tg.js'
-import { alertView } from './views.js'
+import { alertView, healthView } from './views.js'
 
 // Amul's Cloudflare cookies last ~30 min; renew well before that.
 const SESSION_TTL = 15 * 60_000
@@ -197,6 +197,7 @@ export async function sweep(env) {
   }
   summary.ms = Date.now() - started
   await db.setMeta(env, 'last_sweep', JSON.stringify(summary))
+  await checkHealth(env, summary)
   return summary
 }
 
@@ -221,4 +222,43 @@ export async function testAlert(env, chatId) {
   if (!p) return { sent: false, reason: 'nothing is in stock in this region' }
   await send(env, chatId, alertView(p, pick, 'restock', env))
   return { sent: true, sku: p.sku, name: p.name, mode: pick.mode }
+}
+
+// Failed checks in a row before the admin is told (filters one-off blips).
+const FAILS_BEFORE_ALERT = 3
+// While still failing, repeat the alert this often.
+const REALERT_MS = 6 * 60 * 60_000
+
+/**
+ * Tell ADMIN_CHAT when Amul checks keep failing (API changed, blocked, ...),
+ * again every 6 h while it lasts, and once when they recover.
+ */
+export async function checkHealth(env, summary, now = Date.now()) {
+  if (!env.ADMIN_CHAT) return null
+  const h = JSON.parse((await db.getMeta(env, 'health')) ?? 'null') ?? { fails: 0 }
+  const failed = summary.errors.length > 0
+  const since = h.since ?? now
+  let kind = null
+  if (failed) {
+    h.fails += 1
+    h.since ??= now
+    h.errors = summary.errors
+    if (h.fails >= FAILS_BEFORE_ALERT && (!h.alertedAt || now - h.alertedAt >= REALERT_MS)) {
+      kind = h.alertedAt ? 'still' : 'down'
+    }
+  } else {
+    if (h.alertedAt) kind = 'up'
+    h.fails = 0
+    h.since = h.alertedAt = h.errors = undefined
+  }
+  if (kind) {
+    try {
+      await send(env, env.ADMIN_CHAT, healthView(kind, { errors: summary.errors, fails: h.fails, since }, now))
+      if (kind !== 'up') h.alertedAt = now
+    } catch (err) {
+      console.error(`health alert failed: ${err.message}`)
+    }
+  }
+  await db.setMeta(env, 'health', JSON.stringify(h))
+  return kind
 }
