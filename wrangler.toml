@@ -1,6 +1,7 @@
 name = "amul-protein-bot"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
+account_id = "14ad7feec2e3e1016cfcd8a4f167a138"
 
 # Check stock every minute (the most often Cloudflare cron can fire).
 [triggers]
